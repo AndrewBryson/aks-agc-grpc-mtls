@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+option csharp_namespace = "GrpcDateTime";
+
+package datetime;
+
+service DateTimeService {
+  rpc GetCurrentDateTime (CurrentDateTimeRequest) returns (CurrentDateTimeReply);
+}
+
+message CurrentDateTimeRequest {}
+
+message CurrentDateTimeReply {
+  string utc_iso_8601 = 1;
+  int64 unix_time_seconds = 2;
+}

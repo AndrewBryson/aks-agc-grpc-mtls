@@ -1,0 +1,8 @@
+.azure/
+**/bin/
+**/obj/
+*.user
+*.suo
+.vs/
+.vscode/
+

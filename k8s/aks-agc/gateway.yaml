@@ -1,0 +1,86 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: grpc-datetime-gateway
+  namespace: grpc-datetime
+  annotations:
+    alb.networking.azure.io/alb-id: __AGC_RESOURCE_ID__
+spec:
+  gatewayClassName: azure-alb-external
+  listeners:
+    - name: grpc-mtls
+      port: 443
+      protocol: HTTPS
+      allowedRoutes:
+        namespaces:
+          from: Same
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: gateway-tls
+  addresses:
+    - type: alb.networking.azure.io/alb-frontend
+      value: __AGC_FRONTEND_NAME__
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: grpc-datetime-route
+  namespace: grpc-datetime
+spec:
+  parentRefs:
+    - name: grpc-datetime-gateway
+      sectionName: grpc-mtls
+  rules:
+    - matches:
+        - method:
+            service: datetime.DateTimeService
+            method: GetCurrentDateTime
+      backendRefs:
+        - name: grpc-datetime-server
+          port: 5001
+---
+apiVersion: alb.networking.azure.io/v1
+kind: FrontendTLSPolicy
+metadata:
+  name: grpc-datetime-client-auth
+  namespace: grpc-datetime
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: grpc-datetime-gateway
+    namespace: grpc-datetime
+    sectionNames:
+      - grpc-mtls
+  default:
+    verify:
+      caCertificateRef:
+        group: ""
+        kind: Secret
+        name: client-ca
+        namespace: grpc-datetime
+---
+apiVersion: alb.networking.azure.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: grpc-datetime-backend-tls
+  namespace: grpc-datetime
+spec:
+  targetRef:
+    group: ""
+    kind: Service
+    name: grpc-datetime-server
+    namespace: grpc-datetime
+  default:
+    sni: __BACKEND_TLS_SERVER_NAME__
+    ports:
+      - port: 5001
+    verify:
+      caCertificateRef:
+        group: ""
+        kind: Secret
+        name: backend-ca
+      subjectAltName: __BACKEND_TLS_SERVER_NAME__

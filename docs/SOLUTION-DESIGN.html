@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AKS gRPC with Application Gateway for Containers</title>
+  <script>
+    (() => {
+      const param = new URLSearchParams(window.location.search).get("scoutTheme");
+      const theme =
+        param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", theme);
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --cp-bg: #f7f4ef;
+      --cp-bg-elevated: #fcfbf8;
+      --cp-surface: #ffffff;
+      --cp-surface-soft: #f5f5f5;
+      --cp-border: #dedede;
+      --cp-border-strong: #919191;
+      --cp-text: #242424;
+      --cp-text-muted: #5c5c5c;
+      --cp-text-soft: #6f6f6f;
+      --cp-accent: #b11f4b;
+      --cp-accent-hover: #9a1a41;
+      --cp-accent-soft: rgba(177, 31, 75, 0.08);
+      --cp-accent-fg: #ffffff;
+      --cp-success: #16a34a;
+      --cp-danger: #dc2626;
+      --cp-warning: #f59e0b;
+      --cp-link: #0078d4;
+      --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.12);
+      --cp-overlay: rgba(255, 255, 255, 0.8);
+      --cp-panel: rgba(255, 255, 255, 0.86);
+      --cp-panel-strong: rgba(255, 255, 255, 0.96);
+      --cp-sheen: rgba(255, 255, 255, 0.55);
+      --cp-highlight: rgba(177, 31, 75, 0.12);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --cp-bg: #3d3b3a;
+      --cp-bg-elevated: #343231;
+      --cp-surface: #292929;
+      --cp-surface-soft: #2e2e2e;
+      --cp-border: #474747;
+      --cp-border-strong: #5f5f5f;
+      --cp-text: #dedede;
+      --cp-text-muted: #919191;
+      --cp-text-soft: #b0b0b0;
+      --cp-accent: #fd8ea1;
+      --cp-accent-hover: #fb7b91;
+      --cp-accent-soft: rgba(253, 142, 161, 0.14);
+      --cp-accent-fg: #1a1a1a;
+      --cp-success: #4ade80;
+      --cp-danger: #f87171;
+      --cp-warning: #fbbf24;
+      --cp-link: #4da6ff;
+      --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+      --cp-overlay: rgba(41, 41, 41, 0.88);
+      --cp-panel: rgba(41, 41, 41, 0.72);
+      --cp-panel-strong: rgba(41, 41, 41, 0.96);
+      --cp-sheen: rgba(255, 255, 255, 0.04);
+      --cp-highlight: rgba(253, 142, 161, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--cp-bg);
+      color: var(--cp-text);
+      font-family: "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.55;
+    }
+    a { color: var(--cp-link); }
+    code, pre {
+      font-family: Consolas, "Courier New", Courier, monospace;
+    }
+    code {
+      background: var(--cp-surface-soft);
+      border: 1px solid var(--cp-border);
+      border-radius: 0.375rem;
+      padding: 0.08rem 0.32rem;
+    }
+    pre {
+      margin: 0;
+      padding: 16px;
+      overflow: auto;
+      border: 1px solid var(--cp-border);
+      border-radius: 0.625rem;
+      background: var(--cp-bg-elevated);
+      color: var(--cp-text);
+      white-space: pre-wrap;
+    }
+    .page {
+      width: min(1180px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 28px 0 64px;
+    }
+    .hero {
+      padding: 32px;
+      border: 1px solid var(--cp-border);
+      border-top: 5px solid var(--cp-accent);
+      border-radius: 16px;
+      background: var(--cp-surface);
+      box-shadow: var(--cp-shadow);
+    }
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--cp-accent);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    h1, h2, h3 { line-height: 1.2; }
+    h1 {
+      max-width: 850px;
+      margin: 0;
+      font-size: clamp(2rem, 4vw, 3.5rem);
+      letter-spacing: -0.035em;
+    }
+    h2 {
+      margin: 0 0 16px;
+      font-size: 1.65rem;
+      letter-spacing: -0.02em;
+    }
+    h3 { margin: 0 0 10px; font-size: 1.05rem; }
+    .lead {
+      max-width: 850px;
+      margin: 16px 0 0;
+      color: var(--cp-text-soft);
+      font-size: 1.08rem;
+    }
+    .meta, .actions, .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 20px;
+    }
+    .chip, .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 30px;
+      padding: 5px 10px;
+      border: 1px solid var(--cp-border);
+      border-radius: 0.625rem;
+      background: var(--cp-surface-soft);
+      color: var(--cp-text-soft);
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .status {
+      border-color: var(--cp-success);
+      color: var(--cp-success);
+      background: var(--cp-surface);
+    }
+    button {
+      min-height: 36px;
+      padding: 7px 12px;
+      border: 1px solid var(--cp-border-strong);
+      border-radius: 0.625rem;
+      background: var(--cp-surface);
+      color: var(--cp-text);
+      cursor: pointer;
+      font: inherit;
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--cp-accent); color: var(--cp-accent); }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      display: flex;
+      gap: 6px;
+      margin: 18px 0;
+      padding: 8px;
+      overflow-x: auto;
+      border: 1px solid var(--cp-border);
+      border-radius: 0.625rem;
+      background: var(--cp-panel-strong);
+    }
+    nav a {
+      flex: 0 0 auto;
+      padding: 7px 10px;
+      border-radius: 0.625rem;
+      color: var(--cp-text-soft);
+      font-size: 0.86rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    nav a:hover { background: var(--cp-accent-soft); color: var(--cp-accent); }
+    section {
+      scroll-margin-top: 72px;
+      margin-top: 18px;
+      padding: 28px;
+      border: 1px solid var(--cp-border);
+      border-radius: 16px;
+      background: var(--cp-surface);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 14px;
+    }
+    .card {
+      grid-column: span 4;
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--cp-border);
+      border-radius: 16px;
+      background: var(--cp-bg-elevated);
+    }
+    .card.wide { grid-column: span 6; }
+    .card.full { grid-column: 1 / -1; }
+    .card p:last-child { margin-bottom: 0; }
+    .metric {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--cp-accent);
+      font-size: 1.45rem;
+      font-weight: 750;
+    }
+    .muted { color: var(--cp-text-muted); }
+    .architecture {
+      overflow-x: auto;
+      padding: 16px;
+      border: 1px solid var(--cp-border);
+      border-radius: 16px;
+      background: var(--cp-bg-elevated);
+    }
+    svg {
+      display: block;
+      min-width: 940px;
+      width: 100%;
+      height: auto;
+    }
+    .svg-box { fill: var(--cp-surface); stroke: var(--cp-border-strong); stroke-width: 2; }
+    .svg-zone { fill: var(--cp-accent-soft); stroke: var(--cp-border); stroke-width: 2; }
+    .svg-line { fill: none; stroke: var(--cp-accent); stroke-width: 3; }
+    .svg-text { fill: var(--cp-text); font-family: "Segoe UI", Aptos, Calibri, sans-serif; }
+    .svg-muted { fill: var(--cp-text-soft); font-family: "Segoe UI", Aptos, Calibri, sans-serif; }
+    .svg-accent { fill: var(--cp-accent); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+    th, td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--cp-border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th { color: var(--cp-text-soft); background: var(--cp-surface-soft); }
+    tbody tr:last-child td { border-bottom: 0; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--cp-border); border-radius: 0.625rem; }
+    .callout {
+      padding: 16px 18px;
+      border-left: 4px solid var(--cp-accent);
+      border-radius: 0.625rem;
+      background: var(--cp-accent-soft);
+    }
+    .callout.warning { border-left-color: var(--cp-warning); }
+    .callout.danger { border-left-color: var(--cp-danger); }
+    .callout.success { border-left-color: var(--cp-success); }
+    .caveat-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .caveat-list li {
+      padding: 16px;
+      border: 1px solid var(--cp-border);
+      border-radius: 0.625rem;
+      background: var(--cp-bg-elevated);
+    }
+    .caveat-list strong { display: block; margin-bottom: 5px; }
+    .checklist { padding-left: 1.25rem; }
+    .checklist li { margin: 7px 0; }
+    footer {
+      padding: 26px 8px 0;
+      color: var(--cp-text-muted);
+      font-size: 0.82rem;
+      text-align: center;
+    }
+    @media (max-width: 820px) {
+      .page { width: min(100% - 20px, 1180px); }
+      .hero, section { padding: 20px; }
+      .card, .card.wide { grid-column: 1 / -1; }
+      .caveat-list { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body { background: var(--cp-surface); }
+      .page { width: 100%; padding: 0; }
+      .hero, section { box-shadow: none; break-inside: avoid; }
+      nav, .actions { display: none; }
+      a { color: var(--cp-text); text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <p class="eyebrow">Solution design and deployment summary</p>
+      <h1>Native gRPC on AKS with Application Gateway for Containers</h1>
+      <p class="lead">
+        A reusable proof-of-concept design that terminates and validates client mutual TLS at
+        Application Gateway for Containers, routes native HTTP/2 gRPC, and protects the independent
+        gateway-to-pod connection with backend TLS.
+      </p>
+      <div class="meta">
+        <span class="status">● Reference deployment verified</span>
+        <span class="chip">Region: configurable</span>
+        <span class="chip">Platform: AKS</span>
+        <span class="chip">Protocol: gRPC / HTTP/2</span>
+        <span class="chip">Frontend: mTLS</span>
+        <span class="chip">Backend: TLS</span>
+      </div>
+      <div class="actions">
+        <button type="button" onclick="toggleTheme()">Toggle theme</button>
+        <button type="button" onclick="window.print()">Print / save as PDF</button>
+        <button type="button" onclick="copyEndpoint(this)">Copy endpoint</button>
+      </div>
+    </header>
+
+    <nav aria-label="Document sections">
+      <a href="#summary">Executive summary</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#security">Security</a>
+      <a href="#deployment">Deployment</a>
+      <a href="#validation">Validation</a>
+      <a href="#caveats">Customer caveats</a>
+      <a href="#production">Production guidance</a>
+      <a href="#test">Test command</a>
+    </nav>
+
+    <section id="summary">
+      <h2>Executive summary</h2>
+      <div class="grid">
+        <article class="card">
+          <span class="metric">443</span>
+          <h3>Public listener</h3>
+          <p class="muted">HTTPS with ALPN <code>h2</code>; a trusted client certificate is mandatory.</p>
+        </article>
+        <article class="card">
+          <span class="metric">5001</span>
+          <h3>Private backend</h3>
+          <p class="muted">Internal ClusterIP service using a separate HTTP/2-over-TLS connection.</p>
+        </article>
+        <article class="card">
+          <span class="metric">1</span>
+          <h3>AKS node and pod</h3>
+          <p class="muted">Cost-optimized POC topology; deliberately not highly available.</p>
+        </article>
+        <article class="card wide">
+          <h3>Public endpoint</h3>
+          <p><code>https://&lt;assigned-agc-hostname&gt;</code></p>
+          <p class="muted">Azure assigns the AGC hostname during deployment. This is a gRPC endpoint, not a browser-oriented REST page.</p>
+        </article>
+        <article class="card wide">
+          <h3>RPC</h3>
+          <p><code>/datetime.DateTimeService/GetCurrentDateTime</code></p>
+          <p class="muted">Returns the current UTC timestamp and Unix timestamp.</p>
+        </article>
+      </div>
+      <div class="callout success" style="margin-top:16px">
+        <strong>Observed result:</strong> trusted .NET and grpcurl clients succeeded. Connections with no
+        client certificate and with an untrusted client certificate were rejected.
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2>High-level design</h2>
+      <div class="architecture" role="img" aria-label="gRPC client connects with mTLS to Application Gateway for Containers, which routes to an internal AKS gRPC service over backend TLS">
+        <svg viewBox="0 0 1120 470">
+          <defs>
+            <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+              <path d="M0,0 L0,6 L9,3 z" class="svg-accent"></path>
+            </marker>
+          </defs>
+          <rect x="20" y="70" width="220" height="145" rx="14" class="svg-box"></rect>
+          <text x="130" y="110" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">gRPC client</text>
+          <text x="130" y="142" text-anchor="middle" class="svg-muted" font-size="15">.NET client or grpcurl</text>
+          <text x="130" y="170" text-anchor="middle" class="svg-muted" font-size="15">Client certificate + key</text>
+          <text x="130" y="194" text-anchor="middle" class="svg-muted" font-size="15">Server CA trust</text>
+
+          <rect x="330" y="40" width="330" height="205" rx="14" class="svg-box"></rect>
+          <text x="495" y="82" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">Application Gateway</text>
+          <text x="495" y="108" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">for Containers</text>
+          <text x="495" y="143" text-anchor="middle" class="svg-muted" font-size="15">HTTPS listener :443</text>
+          <text x="495" y="168" text-anchor="middle" class="svg-muted" font-size="15">FrontendTLSPolicy validates client</text>
+          <text x="495" y="193" text-anchor="middle" class="svg-muted" font-size="15">GRPCRoute matches service + method</text>
+          <text x="495" y="218" text-anchor="middle" class="svg-muted" font-size="15">BackendTLSPolicy validates workload</text>
+
+          <rect x="750" y="20" width="350" height="320" rx="18" class="svg-zone"></rect>
+          <text x="925" y="55" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">AKS cluster</text>
+          <rect x="790" y="90" width="270" height="80" rx="12" class="svg-box"></rect>
+          <text x="925" y="121" text-anchor="middle" class="svg-text" font-size="17" font-weight="700">ClusterIP Service :5001</text>
+          <text x="925" y="146" text-anchor="middle" class="svg-muted" font-size="14">No public LoadBalancer service</text>
+          <rect x="790" y="210" width="270" height="90" rx="12" class="svg-box"></rect>
+          <text x="925" y="244" text-anchor="middle" class="svg-text" font-size="17" font-weight="700">ASP.NET Core gRPC pod</text>
+          <text x="925" y="270" text-anchor="middle" class="svg-muted" font-size="14">Kestrel HTTP/2 + TLS :5001</text>
+
+          <path d="M240 143 L330 143" class="svg-line" marker-end="url(#arrow)"></path>
+          <text x="285" y="112" text-anchor="middle" class="svg-muted" font-size="13">mTLS</text>
+          <text x="285" y="130" text-anchor="middle" class="svg-muted" font-size="13">HTTP/2</text>
+
+          <path d="M660 143 L790 130" class="svg-line" marker-end="url(#arrow)"></path>
+          <text x="722" y="104" text-anchor="middle" class="svg-muted" font-size="13">New TLS session</text>
+          <text x="722" y="122" text-anchor="middle" class="svg-muted" font-size="13">HTTP/2 gRPC</text>
+
+          <path d="M925 170 L925 210" class="svg-line" marker-end="url(#arrow)"></path>
+
+          <rect x="330" y="310" width="330" height="110" rx="14" class="svg-box"></rect>
+          <text x="495" y="345" text-anchor="middle" class="svg-text" font-size="17" font-weight="700">ALB Controller</text>
+          <text x="495" y="372" text-anchor="middle" class="svg-muted" font-size="14">Helm-installed, workload identity</text>
+          <text x="495" y="396" text-anchor="middle" class="svg-muted" font-size="14">Programs AGC from Gateway API resources</text>
+          <path d="M660 365 L750 300" class="svg-line" marker-end="url(#arrow)"></path>
+        </svg>
+      </div>
+      <div class="callout" style="margin-top:16px">
+        <strong>Important trust-boundary detail:</strong> frontend mTLS ends at Application Gateway for
+        Containers. The original client certificate and TLS session do not continue to the pod. AGC creates
+        a separate backend TLS connection; the application sees the gateway connection, not the original
+        client identity.
+      </div>
+    </section>
+
+    <section id="security">
+      <h2>Security and identity design</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Boundary</th><th>Control</th><th>Implementation</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Client to gateway</td>
+              <td>Mutual TLS and HTTP/2</td>
+              <td>HTTPS listener, ALPN <code>h2</code>, gateway server certificate, and <code>FrontendTLSPolicy</code> trust of the client CA.</td>
+            </tr>
+            <tr>
+              <td>Routing</td>
+              <td>Method-specific gRPC route</td>
+              <td><code>GRPCRoute</code> matches <code>datetime.DateTimeService/GetCurrentDateTime</code>.</td>
+            </tr>
+            <tr>
+              <td>Gateway to workload</td>
+              <td>Independent backend TLS</td>
+              <td><code>BackendTLSPolicy</code> validates the backend CA and certificate subject alternative name.</td>
+            </tr>
+            <tr>
+              <td>Pod exposure</td>
+              <td>Private service only</td>
+              <td>Internal Kubernetes <code>ClusterIP</code>; no public Kubernetes LoadBalancer.</td>
+            </tr>
+            <tr>
+              <td>Azure access</td>
+              <td>Managed identities and scoped RBAC</td>
+              <td>Separate control-plane, kubelet, and ALB Controller identities; ACR admin access disabled.</td>
+            </tr>
+            <tr>
+              <td>Container hardening</td>
+              <td>Reduced runtime privilege</td>
+              <td>Non-root user, read-only root filesystem, dropped capabilities, seccomp, resource limits, and no service-account token mount.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="deployment">
+      <h2>Deployed components</h2>
+      <div class="grid">
+        <article class="card wide">
+          <h3>Azure resources</h3>
+          <ul class="checklist">
+            <li>Resource group: <code>rg-grpcdt-aks</code></li>
+            <li>AKS: <code>aks-&lt;environment&gt;-&lt;unique-suffix&gt;</code></li>
+            <li>ACR: <code>acr&lt;environment&gt;&lt;unique-suffix&gt;.azurecr.io</code></li>
+            <li>AGC: <code>agc-&lt;environment&gt;-&lt;unique-suffix&gt;</code></li>
+            <li>Dedicated VNet, AKS subnet, and delegated AGC association subnet</li>
+          </ul>
+        </article>
+        <article class="card wide">
+          <h3>Platform configuration</h3>
+          <ul class="checklist">
+            <li>AKS Free tier, one <code>Standard_D2ds_v5</code> Azure Linux node</li>
+            <li>Azure CNI Overlay with Cilium</li>
+            <li>OIDC and Workload Identity enabled</li>
+            <li>Entra-integrated Azure RBAC; local accounts disabled</li>
+            <li>GA ALB Controller Helm chart <code>1.12.1</code></li>
+          </ul>
+        </article>
+        <article class="card full">
+          <h3>Deployment assets in this repository</h3>
+          <div class="table-wrap">
+            <table>
+              <tbody>
+                <tr><td><code>infra/aks-agc*.bicep</code></td><td>Azure infrastructure and RBAC</td></tr>
+                <tr><td><code>k8s/aks-agc/workload.yaml</code></td><td>Deployment and internal ClusterIP Service</td></tr>
+                <tr><td><code>k8s/aks-agc/gateway.yaml</code></td><td>Gateway, GRPCRoute, frontend mTLS, and backend TLS policy</td></tr>
+                <tr><td><code>scripts/deploy-aks-agc.ps1</code></td><td>Idempotent build, provisioning, deployment, and verification</td></tr>
+                <tr><td><code>scripts/test-aks-agc-mtls.ps1</code></td><td>Positive and negative certificate tests</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="validation">
+      <h2>Deployment and verification evidence</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Workload</h3>
+          <p>          <strong>Reference result: Ready</strong></p>
+          <p class="muted">One server pod running with zero restarts after the final rollout.</p>
+        </article>
+        <article class="card">
+          <h3>Gateway</h3>
+          <p>          <strong>Reference result: Programmed</strong></p>
+          <p class="muted">Public frontend assigned and Gateway API listener active.</p>
+        </article>
+        <article class="card">
+          <h3>TLS policies</h3>
+          <p>          <strong>Reference result: Accepted</strong></p>
+          <p class="muted">Frontend client authentication and backend server validation accepted.</p>
+        </article>
+        <article class="card wide">
+          <h3>Positive tests</h3>
+          <ul class="checklist">
+            <li>.NET client with trusted certificate returned UTC and Unix timestamps.</li>
+            <li>grpcurl with trusted certificate returned the expected protobuf response.</li>
+          </ul>
+        </article>
+        <article class="card wide">
+          <h3>Negative tests</h3>
+          <ul class="checklist">
+            <li>Connection without a client certificate was rejected.</li>
+            <li>Connection with a certificate from an untrusted CA was rejected.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="caveats">
+      <h2>Customer implementation caveats</h2>
+      <ul class="caveat-list">
+        <li>
+          <strong>Frontend mTLS is terminated, not passed through</strong>
+          The backend does not receive the original TLS session or client certificate. If the application
+          requires the client identity, design a trusted identity-propagation mechanism and prevent header spoofing.
+        </li>
+        <li>
+          <strong>HTTP/2 is required on both logical connections</strong>
+          gRPC requires HTTP/2 semantics. AGC negotiates HTTP/2 with the client and must use a compatible
+          HTTP/2 backend connection; an HTTP/1.1 downgrade breaks native gRPC.
+        </li>
+        <li>
+          <strong>Certificates need production lifecycle management</strong>
+          This POC uses locally generated, short-lived self-signed certificates stored in Kubernetes Secrets.
+          Production deployments need approved CAs, automated rotation, expiry alerting, and controlled key access.
+        </li>
+        <li>
+          <strong>The sample is not highly available</strong>
+          One AKS node and one pod create planned and unplanned outage risks. Production requires multiple
+          nodes, multiple replicas, disruption budgets, topology spread, and capacity for node maintenance.
+        </li>
+        <li>
+          <strong>Backend certificate naming must align</strong>
+          The <code>BackendTLSPolicy</code> SNI and subject alternative name must match the certificate presented
+          by Kestrel. A mismatch causes upstream TLS failure even when the pod is otherwise healthy.
+        </li>
+        <li>
+          <strong>Health probes need deliberate design</strong>
+          TCP readiness proves that a port is open, not that the gRPC method is healthy. Consider the standard
+          gRPC health-checking protocol and AGC custom health probes for production.
+        </li>
+        <li>
+          <strong>Streaming and timeout behavior must be tested</strong>
+          Validate unary and streaming methods, maximum message sizes, idle timeouts, long-running calls,
+          keepalive behavior, connection draining, and retry semantics using realistic workloads.
+        </li>
+        <li>
+          <strong>Gateway API support differs from classic ingress</strong>
+          Native AGC gRPC configuration uses <code>GRPCRoute</code>. Teams accustomed to Kubernetes Ingress
+          resources must adjust deployment tooling and operational practices.
+        </li>
+        <li>
+          <strong>ALB Controller permissions are material</strong>
+          Workload identity federation and Azure RBAC must be present at the documented scopes. Missing or
+          over-broad roles lead respectively to failed reconciliation or unnecessary privilege.
+        </li>
+        <li>
+          <strong>Public DNS and certificate strategy should be customer-owned</strong>
+          The Azure-generated hostname is suitable for a POC. Production normally uses a custom domain,
+          controlled DNS, and a certificate whose SAN covers that domain.
+        </li>
+        <li>
+          <strong>Observability is not optional</strong>
+          Capture gateway access and diagnostic logs, Kubernetes events, pod logs, gRPC status codes,
+          latency, certificate failures, backend resets, and distributed traces.
+        </li>
+        <li>
+          <strong>Cost extends beyond the single application pod</strong>
+          Account for AKS nodes, AGC capacity, ACR, networking, logs, monitoring, certificate services,
+          non-production environments, and cross-zone or outbound data transfer.
+        </li>
+      </ul>
+    </section>
+
+    <section id="production">
+      <h2>Recommended production uplift</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Area</th><th>POC state</th><th>Recommended production state</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Availability</td><td>One node, one pod</td><td>Multi-zone node pools where supported, at least two replicas, topology spread, and PodDisruptionBudget.</td></tr>
+            <tr><td>Certificates</td><td>Self-signed, short-lived, local generation</td><td>Enterprise CA or approved public CA, automated issuance/rotation, expiry monitoring, and secure key custody.</td></tr>
+            <tr><td>Secrets</td><td>Kubernetes TLS Secrets</td><td>Evaluate Key Vault integration and Secrets Store CSI Driver; restrict namespace and secret access.</td></tr>
+            <tr><td>DNS</td><td>Azure-generated AGC hostname</td><td>Custom DNS name, controlled cutover, documented rollback, and certificate SAN alignment.</td></tr>
+            <tr><td>Identity propagation</td><td>Client identity ends at AGC</td><td>Define application identity requirements; use signed tokens or another trusted mechanism if backend authorization needs client identity.</td></tr>
+            <tr><td>Health</td><td>TCP pod probes</td><td>gRPC health protocol, AGC custom health probes, dependency checks, and alerting.</td></tr>
+            <tr><td>Operations</td><td>Deployment-script verification</td><td>CI/CD promotion, policy checks, GitOps or controlled manifests, rollback automation, SLOs, dashboards, and incident runbooks.</td></tr>
+            <tr><td>Security</td><td>Scoped identities and basic hardening</td><td>Private AKS API where appropriate, egress controls, network policies, Defender, image signing/scanning, and regular RBAC review.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="test">
+      <h2>PowerShell grpcurl test</h2>
+      <p>Run from the repository root with the generated test certificate material:</p>
+      <pre>.\.azure\tools\grpcurl\grpcurl.exe `
+  -cacert .\.azure\aks-agc-certs\server-ca.cert.pem `
+  -cert .\.azure\aks-agc-certs\client.cert.pem `
+  -key .\.azure\aks-agc-certs\client.key.pem `
+  -import-path .\protos `
+  -proto datetime.proto `
+  -d '{}' `
+  &lt;assigned-agc-hostname&gt;:443 `
+  datetime.DateTimeService/GetCurrentDateTime</pre>
+      <div class="callout warning" style="margin-top:16px">
+        The certificate files contain test credentials and must not be shared with this HTML document.
+        This file intentionally includes architecture and commands only, not certificate or private-key content.
+      </div>
+    </section>
+
+    <footer>
+      Self-contained solution brief generated from the deployed repository state on 23 September 2026.
+      No external scripts, fonts, images, or stylesheets are required.
+    </footer>
+  </main>
+
+  <script>
+    function toggleTheme() {
+      const current = document.documentElement.getAttribute("data-theme");
+      document.documentElement.setAttribute("data-theme", current === "dark" ? "light" : "dark");
+    }
+    async function copyEndpoint(button) {
+      const endpoint = "https://<assigned-agc-hostname>";
+      try {
+        await navigator.clipboard.writeText(endpoint);
+        const original = button.textContent;
+        button.textContent = "Copied";
+        window.setTimeout(() => { button.textContent = original; }, 1400);
+      } catch {
+        window.prompt("Copy endpoint:", endpoint);
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grpc-datetime-server
+  namespace: grpc-datetime
+  labels:
+    app.kubernetes.io/name: grpc-datetime-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: grpc-datetime-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: grpc-datetime-server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: __CONTAINER_IMAGE__
+          imagePullPolicy: Always
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: Production
+            - name: GRPC_HTTPS_PORT
+              value: "5001"
+            - name: GRPC_HTTPS_CERTIFICATE_PATH
+              value: /var/run/grpc-tls/tls.crt
+            - name: GRPC_HTTPS_PRIVATE_KEY_PATH
+              value: /var/run/grpc-tls/tls.key
+            - name: TMPDIR
+              value: /tmp
+          ports:
+            - name: grpc
+              containerPort: 5001
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: temp
+              mountPath: /tmp
+            - name: backend-tls
+              mountPath: /var/run/grpc-tls
+              readOnly: true
+      volumes:
+        - name: temp
+          emptyDir: {}
+        - name: backend-tls
+          secret:
+            secretName: backend-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grpc-datetime-server
+  namespace: grpc-datetime
+  labels:
+    app.kubernetes.io/name: grpc-datetime-server
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: grpc-datetime-server
+  ports:
+    - name: grpc
+      port: 5001
+      targetPort: grpc
+      protocol: TCP

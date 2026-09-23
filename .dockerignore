@@ -1,0 +1,11 @@
+.azure
+.git
+.gitignore
+**/bin
+**/obj
+**/*.user
+**/*.suo
+diagrams
+infra
+scripts
+

@@ -347,7 +347,7 @@
       <div class="grid">
         <article class="card">
           <span class="metric">443</span>
-          <h3>Public listener</h3>
+          <h3>Private listener</h3>
           <p class="muted">HTTPS with ALPN <code>h2</code>; a trusted client certificate is mandatory.</p>
         </article>
         <article class="card">
@@ -361,9 +361,9 @@
           <p class="muted">Cost-optimized POC topology; deliberately not highly available.</p>
         </article>
         <article class="card wide">
-          <h3>Public endpoint</h3>
+          <h3>Private endpoint</h3>
           <p><code>https://&lt;assigned-agc-hostname&gt;</code></p>
-          <p class="muted">Azure assigns the AGC hostname during deployment. This is a gRPC endpoint, not a browser-oriented REST page.</p>
+          <p class="muted">Private DNS maps the assigned AGC hostname to an approved Private Link endpoint. No public AGC frontend IP is allocated.</p>
         </article>
         <article class="card wide">
           <h3>RPC</h3>
@@ -372,8 +372,8 @@
         </article>
       </div>
       <div class="callout success" style="margin-top:16px">
-        <strong>Observed result:</strong> trusted .NET and grpcurl clients succeeded. Connections with no
-        client certificate and with an untrusted client certificate were rejected.
+        <strong>Acceptance criteria:</strong> a trusted grpcurl client on the Ubuntu VM succeeds.
+        Connections with no client certificate and with an untrusted client certificate must be rejected.
       </div>
     </section>
 
@@ -387,15 +387,15 @@
             </marker>
           </defs>
           <rect x="20" y="70" width="220" height="145" rx="14" class="svg-box"></rect>
-          <text x="130" y="110" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">gRPC client</text>
-          <text x="130" y="142" text-anchor="middle" class="svg-muted" font-size="15">.NET client or grpcurl</text>
+          <text x="130" y="110" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">Ubuntu test VM</text>
+          <text x="130" y="142" text-anchor="middle" class="svg-muted" font-size="15">grpcurl via Private Link</text>
           <text x="130" y="170" text-anchor="middle" class="svg-muted" font-size="15">Client certificate + key</text>
           <text x="130" y="194" text-anchor="middle" class="svg-muted" font-size="15">Server CA trust</text>
 
           <rect x="330" y="40" width="330" height="205" rx="14" class="svg-box"></rect>
           <text x="495" y="82" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">Application Gateway</text>
           <text x="495" y="108" text-anchor="middle" class="svg-text" font-size="20" font-weight="700">for Containers</text>
-          <text x="495" y="143" text-anchor="middle" class="svg-muted" font-size="15">HTTPS listener :443</text>
+          <text x="495" y="143" text-anchor="middle" class="svg-muted" font-size="15">Private HTTPS listener :443</text>
           <text x="495" y="168" text-anchor="middle" class="svg-muted" font-size="15">FrontendTLSPolicy validates client</text>
           <text x="495" y="193" text-anchor="middle" class="svg-muted" font-size="15">GRPCRoute matches service + method</text>
           <text x="495" y="218" text-anchor="middle" class="svg-muted" font-size="15">BackendTLSPolicy validates workload</text>
@@ -425,6 +425,12 @@
           <text x="495" y="396" text-anchor="middle" class="svg-muted" font-size="14">Programs AGC from Gateway API resources</text>
           <path d="M660 365 L750 300" class="svg-line" marker-end="url(#arrow)"></path>
         </svg>
+      </div>
+      <div class="callout" style="margin-top:16px">
+        <strong>Private ingress (preview):</strong> an approved Private Link endpoint and private DNS
+        connect the Ubuntu VM to the AGC frontend. All four subnets share the same VNet.
+        The VM has no public IP or inbound SSH; Azure Run Command provides test access.
+        A NAT gateway provides outbound downloads only.
       </div>
       <div class="callout" style="margin-top:16px">
         <strong>Important trust-boundary detail:</strong> frontend mTLS ends at Application Gateway for
@@ -487,7 +493,8 @@
             <li>AKS: <code>aks-&lt;environment&gt;-&lt;unique-suffix&gt;</code></li>
             <li>ACR: <code>acr&lt;environment&gt;&lt;unique-suffix&gt;.azurecr.io</code></li>
             <li>AGC: <code>agc-&lt;environment&gt;-&lt;unique-suffix&gt;</code></li>
-            <li>Dedicated VNet, AKS subnet, and delegated AGC association subnet</li>
+            <li>Dedicated VNet with AKS, delegated AGC, private endpoint, and test VM subnets</li>
+            <li>Ubuntu 24.04 <code>Standard_B2s</code> test VM, private DNS, and outbound-only NAT</li>
           </ul>
         </article>
         <article class="card wide">
@@ -497,7 +504,8 @@
             <li>Azure CNI Overlay with Cilium</li>
             <li>OIDC and Workload Identity enabled</li>
             <li>Entra-integrated Azure RBAC; local accounts disabled</li>
-            <li>GA ALB Controller Helm chart <code>1.12.1</code></li>
+            <li>ALB Controller <code>1.13.1</code>, AGC API <code>2026-03-01</code></li>
+            <li><code>azure-alb-internal</code>; frontend public network access disabled</li>
           </ul>
         </article>
         <article class="card full">
@@ -510,6 +518,7 @@
                 <tr><td><code>k8s/aks-agc/gateway.yaml</code></td><td>Gateway, GRPCRoute, frontend mTLS, and backend TLS policy</td></tr>
                 <tr><td><code>scripts/deploy-aks-agc.ps1</code></td><td>Idempotent build, provisioning, deployment, and verification</td></tr>
                 <tr><td><code>scripts/test-aks-agc-mtls.ps1</code></td><td>Positive and negative certificate tests</td></tr>
+                <tr><td><code>scripts/test-aks-agc-private-ingress.ps1</code></td><td>Private DNS and mTLS checks on the Ubuntu VM using protected Run Command parameters</td></tr>
               </tbody>
             </table>
           </div>
@@ -528,7 +537,7 @@
         <article class="card">
           <h3>Gateway</h3>
           <p>          <strong>Reference result: Programmed</strong></p>
-          <p class="muted">Public frontend assigned and Gateway API listener active.</p>
+          <p class="muted">Private frontend, approved Private Link connection, and Gateway API listener active.</p>
         </article>
         <article class="card">
           <h3>TLS policies</h3>
@@ -538,7 +547,7 @@
         <article class="card wide">
           <h3>Positive tests</h3>
           <ul class="checklist">
-            <li>.NET client with trusted certificate returned UTC and Unix timestamps.</li>
+            <li>Private DNS on the Ubuntu VM resolves the hostname to the private endpoint IP.</li>
             <li>grpcurl with trusted certificate returned the expected protobuf response.</li>
           </ul>
         </article>
@@ -601,7 +610,7 @@
           over-broad roles lead respectively to failed reconciliation or unnecessary privilege.
         </li>
         <li>
-          <strong>Public DNS and certificate strategy should be customer-owned</strong>
+          <strong>Private DNS and certificate strategy should be customer-owned</strong>
           The Azure-generated hostname is suitable for a POC. Production normally uses a custom domain,
           controlled DNS, and a certificate whose SAN covers that domain.
         </li>
@@ -640,8 +649,15 @@
     </section>
 
     <section id="test">
-      <h2>PowerShell grpcurl test</h2>
-      <p>Run from the repository root with the generated test certificate material:</p>
+      <h2>Private-ingress test from Ubuntu</h2>
+      <p>Run the prepared test through Azure Run Command; no inbound VM access is required:</p>
+      <pre>az vm run-command invoke `
+  --resource-group 'rg-grpcdt-aks' `
+  --name 'vm-grpcdt-test' `
+  --command-id RunShellScript `
+  --scripts 'sudo -u azureuser /home/azureuser/grpc-test/test.sh' `
+  --query 'value[].message' --output tsv</pre>
+      <p>The following Windows command requires private connectivity and DNS into the VNet:</p>
       <pre>.\.azure\tools\grpcurl\grpcurl.exe `
   -cacert .\.azure\aks-agc-certs\server-ca.cert.pem `
   -cert .\.azure\aks-agc-certs\client.cert.pem `
@@ -658,7 +674,7 @@
     </section>
 
     <footer>
-      Self-contained solution brief generated from the deployed repository state on 23 September 2026.
+      Self-contained solution brief updated for private ingress on 3 December 2026.
       No external scripts, fonts, images, or stylesheets are required.
     </footer>
   </main>

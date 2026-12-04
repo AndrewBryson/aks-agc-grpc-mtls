@@ -36,10 +36,13 @@ TLS and validates the client certificate.
 ## Why this distribution uses Application Gateway for Containers
 
 - It supports native gRPC routes through Kubernetes Gateway API.
-- `FrontendTLSPolicy` validates external client certificates.
+- `FrontendTLSPolicy` validates client certificates.
 - `BackendTLSPolicy` protects and validates the independent backend TLS session.
 - The Kubernetes Service remains private.
 - The controller uses workload identity instead of stored Azure credentials.
+- Private ingress (preview) disables public frontend access and uses an approved
+  Private Link endpoint, private DNS, and the `azure-alb-internal` gateway class.
+  The included Ubuntu VM exercises this path from the same VNet.
 
 The trade-off is an AKS and Gateway API operating model, including controller
 permissions, certificate lifecycle, Kubernetes upgrades, capacity planning,

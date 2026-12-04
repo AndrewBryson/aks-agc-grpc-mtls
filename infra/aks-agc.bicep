@@ -3,6 +3,9 @@ param location string
 param nodeResourceGroupName string
 param nodeVmSize string = 'Standard_D2ds_v5'
 param deployerObjectId string
+param testVmSshPublicKey string
+param testVmSize string = 'Standard_B2s'
+param testVmAdminUsername string = 'azureuser'
 
 var uniqueSuffix = uniqueString(subscription().id, resourceGroup().id, environmentName, 'aks-agc')
 var aksClusterName = 'aks-${environmentName}-${uniqueSuffix}'
@@ -16,6 +19,7 @@ var albControllerIdentityName = 'id-${environmentName}-alb-${uniqueSuffix}'
 var trafficControllerName = 'agc-${environmentName}-${uniqueSuffix}'
 var frontendName = 'frontend-grpc'
 var associationName = 'association-aks'
+var testVmName = 'vm-${environmentName}-test'
 
 var networkContributorRoleDefinitionId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
@@ -83,6 +87,163 @@ resource albSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
     ]
     privateEndpointNetworkPolicies: 'Disabled'
     privateLinkServiceNetworkPolicies: 'Enabled'
+  }
+}
+
+resource privateEndpointSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
+  name: 'snet-private-endpoints'
+  parent: virtualNetwork
+  properties: {
+    addressPrefix: '10.40.5.0/24'
+    privateEndpointNetworkPolicies: 'Disabled'
+  }
+  dependsOn: [
+    albSubnet
+  ]
+}
+
+resource testNatPublicIp 'Microsoft.Network/publicIPAddresses@2024-05-01' = {
+  name: 'pip-${environmentName}-test-egress'
+  location: location
+  sku: {
+    name: 'Standard'
+  }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+  }
+}
+
+resource testNatGateway 'Microsoft.Network/natGateways@2024-05-01' = {
+  name: 'nat-${environmentName}-test'
+  location: location
+  sku: {
+    name: 'Standard'
+  }
+  properties: {
+    publicIpAddresses: [
+      {
+        id: testNatPublicIp.id
+      }
+    ]
+  }
+}
+
+resource testNetworkSecurityGroup 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
+  name: 'nsg-${environmentName}-test'
+  location: location
+  properties: {
+    securityRules: [
+      {
+        name: 'DenyAllInbound'
+        properties: {
+          priority: 100
+          access: 'Deny'
+          direction: 'Inbound'
+          protocol: '*'
+          sourcePortRange: '*'
+          destinationPortRange: '*'
+          sourceAddressPrefix: '*'
+          destinationAddressPrefix: '*'
+        }
+      }
+    ]
+  }
+}
+
+resource testSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
+  name: 'snet-test-vm'
+  parent: virtualNetwork
+  properties: {
+    addressPrefix: '10.40.6.0/24'
+    defaultOutboundAccess: false
+    natGateway: {
+      id: testNatGateway.id
+    }
+    networkSecurityGroup: {
+      id: testNetworkSecurityGroup.id
+    }
+  }
+  dependsOn: [
+    privateEndpointSubnet
+  ]
+}
+
+resource testNic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
+  name: 'nic-${environmentName}-test'
+  location: location
+  properties: {
+    ipConfigurations: [
+      {
+        name: 'primary'
+        properties: {
+          privateIPAllocationMethod: 'Dynamic'
+          subnet: {
+            id: testSubnet.id
+          }
+        }
+      }
+    ]
+  }
+}
+
+resource testVm 'Microsoft.Compute/virtualMachines@2024-11-01' = {
+  name: testVmName
+  location: location
+  tags: {
+    application: 'grpc-datetime'
+    environment: environmentName
+    component: 'private-ingress-test'
+  }
+  properties: {
+    hardwareProfile: {
+      vmSize: testVmSize
+    }
+    osProfile: {
+      computerName: testVmName
+      adminUsername: testVmAdminUsername
+      linuxConfiguration: {
+        disablePasswordAuthentication: true
+        provisionVMAgent: true
+        ssh: {
+          publicKeys: [
+            {
+              path: '/home/${testVmAdminUsername}/.ssh/authorized_keys'
+              keyData: testVmSshPublicKey
+            }
+          ]
+        }
+      }
+    }
+    storageProfile: {
+      imageReference: {
+        publisher: 'Canonical'
+        offer: 'ubuntu-24_04-lts'
+        sku: 'server'
+        version: 'latest'
+      }
+      osDisk: {
+        createOption: 'FromImage'
+        deleteOption: 'Delete'
+        managedDisk: {
+          storageAccountType: 'StandardSSD_LRS'
+        }
+      }
+    }
+    networkProfile: {
+      networkInterfaces: [
+        {
+          id: testNic.id
+          properties: {
+            deleteOption: 'Delete'
+          }
+        }
+      ]
+    }
+    diagnosticsProfile: {
+      bootDiagnostics: {
+        enabled: true
+      }
+    }
   }
 }
 
@@ -308,7 +469,7 @@ resource albControllerFederatedCredential 'Microsoft.ManagedIdentity/userAssigne
   }
 }
 
-resource trafficController 'Microsoft.ServiceNetworking/trafficControllers@2023-11-01' = {
+resource trafficController 'Microsoft.ServiceNetworking/trafficControllers@2026-03-01' = {
   name: trafficControllerName
   location: location
   tags: {
@@ -317,7 +478,7 @@ resource trafficController 'Microsoft.ServiceNetworking/trafficControllers@2023-
   }
 }
 
-resource association 'Microsoft.ServiceNetworking/trafficControllers/associations@2023-11-01' = {
+resource association 'Microsoft.ServiceNetworking/trafficControllers/associations@2026-03-01' = {
   name: associationName
   location: location
   parent: trafficController
@@ -332,11 +493,37 @@ resource association 'Microsoft.ServiceNetworking/trafficControllers/association
   ]
 }
 
-resource frontend 'Microsoft.ServiceNetworking/trafficControllers/frontends@2023-11-01' = {
+resource frontend 'Microsoft.ServiceNetworking/trafficControllers/frontends@2026-03-01' = {
   name: frontendName
   location: location
   parent: trafficController
-  properties: {}
+  properties: {
+    publicNetworkAccess: 'Disabled'
+    association: {
+      id: association.id
+    }
+  }
+}
+
+resource privateEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
+  name: 'pe-${environmentName}-agc'
+  location: location
+  properties: {
+    subnet: {
+      id: privateEndpointSubnet.id
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'agc-private-frontend'
+        properties: {
+          privateLinkServiceId: trafficController.id
+          groupIds: [
+            frontend.name
+          ]
+        }
+      }
+    ]
+  }
 }
 
 output aksClusterName string = aksCluster.name
@@ -349,3 +536,7 @@ output applicationGatewayForContainersName string = trafficController.name
 output applicationGatewayForContainersId string = trafficController.id
 output frontendName string = frontend.name
 output frontendFqdn string = frontend.properties.fqdn
+output privateEndpointName string = privateEndpoint.name
+output virtualNetworkId string = virtualNetwork.id
+output testVmName string = testVm.name
+output testVmPrivateIp string = testNic.properties.ipConfigurations[0].properties.privateIPAddress

@@ -1,3 +1,4 @@
+#Requires -Version 7.4
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -9,7 +10,10 @@ param(
     [string] $NodeVmSize = 'Standard_D2ds_v5',
     [string] $DeployerObjectId,
     [string] $ImageTag = (Get-Date -Format 'yyyyMMddHHmmss'),
-    [string] $HelmVersion = 'v3.18.6'
+    [string] $HelmVersion = 'v3.18.6',
+    [string] $AlbControllerVersion = '1.13.1',
+    [string] $TestVmSize = 'Standard_B2s',
+    [string] $TestVmSshPublicKeyPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -93,12 +97,25 @@ foreach ($provider in @(
     'Microsoft.ManagedIdentity',
     'Microsoft.Network',
     'Microsoft.NetworkFunction',
-    'Microsoft.ServiceNetworking'
+    'Microsoft.ServiceNetworking',
+    'Microsoft.Compute'
 )) {
     Wait-ForProviderRegistration $provider
 }
 
 $env:AZURE_DEPLOYER_OBJECT_ID = $DeployerObjectId
+if ([string]::IsNullOrWhiteSpace($TestVmSshPublicKeyPath)) {
+    $sshDirectory = Join-Path $root '.azure\test-vm-ssh'
+    New-Item -ItemType Directory -Force -Path $sshDirectory | Out-Null
+    $sshKeyPath = Join-Path $sshDirectory 'id_ed25519'
+    $TestVmSshPublicKeyPath = "$sshKeyPath.pub"
+    if (-not (Test-Path $TestVmSshPublicKeyPath)) {
+        Invoke-NativeCommand `
+            -Command { ssh-keygen -t ed25519 -f $sshKeyPath -N '' -C 'grpc-private-ingress-test' } `
+            -FailureMessage 'Failed to generate the test VM SSH key.'
+    }
+}
+$env:AZURE_TEST_VM_SSH_PUBLIC_KEY = (Get-Content $TestVmSshPublicKeyPath -Raw).Trim()
 
 $deployment = az deployment sub create `
     --name "grpc-datetime-aks-agc-$EnvironmentName" `
@@ -111,6 +128,7 @@ $deployment = az deployment sub create `
         resourceGroupName=$ResourceGroupName `
         nodeResourceGroupName=$NodeResourceGroupName `
         nodeVmSize=$NodeVmSize `
+        testVmSize=$TestVmSize `
     --query properties.outputs `
     --output json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) {
@@ -125,6 +143,8 @@ $applicationGatewayId = $deployment.applicationGatewayForContainersId.value
 $applicationGatewayName = $deployment.applicationGatewayForContainersName.value
 $frontendName = $deployment.frontendName.value
 $frontendFqdn = $deployment.frontendFqdn.value
+$testVmName = $deployment.testVmName.value
+$privateEndpointName = $deployment.privateEndpointName.value
 
 if ([string]::IsNullOrWhiteSpace($frontendFqdn)) {
     az extension show --name alb --only-show-errors 2>$null | Out-Null
@@ -141,6 +161,55 @@ if ([string]::IsNullOrWhiteSpace($frontendFqdn)) {
 if ([string]::IsNullOrWhiteSpace($frontendFqdn)) {
     throw 'Application Gateway for Containers did not return a frontend FQDN.'
 }
+
+$frontendUri = "https://management.azure.com$applicationGatewayId/frontends/${frontendName}?api-version=2026-03-01"
+$frontend = az rest --method get --url $frontendUri --output json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $frontend.properties.publicNetworkAccess -ine 'Disabled') {
+    throw 'The AGC frontend must have public network access disabled.'
+}
+foreach ($connection in $frontend.properties.privateEndpointConnections) {
+    if ($connection.properties.privateLinkServiceConnectionState.status -eq 'Pending') {
+        Invoke-NativeCommand `
+            -Command {
+                az rest --method post `
+                    --url "https://management.azure.com$($connection.id)/approve?api-version=2026-03-01" `
+                    --body '{"properties":{"description":"Approved for same-VNet private-ingress testing"}}' `
+                    --output none
+            } `
+            -FailureMessage 'Failed to approve the private endpoint connection.'
+    }
+}
+
+$privateEndpointIp = $null
+for ($attempt = 1; $attempt -le 30; $attempt++) {
+    $endpoint = az network private-endpoint show `
+        --resource-group $ResourceGroupName --name $privateEndpointName --output json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Failed to read the AGC private endpoint.'
+    }
+    if ($endpoint.privateLinkServiceConnections[0].privateLinkServiceConnectionState.status -eq 'Approved') {
+        $privateEndpointIp = az network nic show --ids $endpoint.networkInterfaces[0].id `
+            --query 'ipConfigurations[0].privateIPAddress' --output tsv
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Failed to read the private endpoint NIC address.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($privateEndpointIp)) { break }
+    }
+    Start-Sleep -Seconds 10
+}
+if ([string]::IsNullOrWhiteSpace($privateEndpointIp)) {
+    throw 'The private endpoint was not approved or did not receive an IP address.'
+}
+Invoke-NativeCommand `
+    -Command {
+        az deployment group create --name 'grpc-private-dns' `
+            --resource-group $ResourceGroupName `
+            --template-file (Join-Path $root 'infra\aks-agc-private-dns.bicep') `
+            --parameters gatewayHostName=$frontendFqdn privateEndpointIp=$privateEndpointIp `
+                virtualNetworkId=$($deployment.virtualNetworkId.value) `
+            --only-show-errors --output none
+    } `
+    -FailureMessage 'Failed to configure private DNS for the AGC frontend.'
 
 New-Item -ItemType Directory -Force -Path $toolDirectory | Out-Null
 if (-not (Test-Path $kubectlPath) -or -not (Test-Path $kubeloginPath)) {
@@ -197,7 +266,7 @@ Invoke-NativeCommand `
             oci://mcr.microsoft.com/application-lb/charts/alb-controller `
             --namespace azure-alb-system `
             --create-namespace `
-            --version 1.12.1 `
+            --version $AlbControllerVersion `
             --set albController.namespace=azure-alb-system `
             --set "albController.podIdentity.clientID=$albControllerClientId" `
             --wait `
@@ -316,6 +385,11 @@ Wait-ForJsonPathValue `
     -ExpectedValue 'True' `
     -Description 'The gRPC route'
 Wait-ForJsonPathValue `
+    -KubectlArguments @('get', 'grpcroute', 'grpc-datetime-route', '-n', 'grpc-datetime') `
+    -JsonPath '{.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status}' `
+    -ExpectedValue 'True' `
+    -Description 'The gRPC route backend references'
+Wait-ForJsonPathValue `
     -KubectlArguments @('get', 'frontendtlspolicy', 'grpc-datetime-client-auth', '-n', 'grpc-datetime') `
     -JsonPath '{.status.conditions[?(@.type=="Accepted")].status}' `
     -ExpectedValue 'True' `
@@ -331,8 +405,13 @@ if ($LASTEXITCODE -ne 0) {
     throw 'The .NET solution build failed before live testing.'
 }
 
-& (Join-Path $root 'scripts\test-aks-agc-mtls.ps1') `
+& (Join-Path $root 'scripts\test-aks-agc-private-ingress.ps1') `
+    -SubscriptionId $SubscriptionId `
+    -ResourceGroupName $ResourceGroupName `
+    -VmName $testVmName `
+    -Location $Location `
     -GatewayHostName $frontendFqdn `
+    -PrivateEndpointIp $privateEndpointIp `
     -CertificateDirectory $certificateDirectory
 
 [pscustomobject]@{
@@ -341,6 +420,10 @@ if ($LASTEXITCODE -ne 0) {
     ContainerRegistry = $registryName
     ApplicationGatewayForContainers = $applicationGatewayName
     GrpcEndpoint = "https://$frontendFqdn"
+    PrivateEndpointIp = $privateEndpointIp
+    TestVm = $testVmName
+    TestVmPrivateIp = $deployment.testVmPrivateIp.value
+    TestCommand = "az vm run-command invoke -g $ResourceGroupName -n $testVmName --command-id RunShellScript --scripts 'sudo -u azureuser /home/azureuser/grpc-test/test.sh'"
     ClientCertificate = Join-Path $certificateDirectory 'client.cert.pem'
     ClientPrivateKey = Join-Path $certificateDirectory 'client.key.pem'
     ServerCaCertificate = Join-Path $certificateDirectory 'server-ca.cert.pem'

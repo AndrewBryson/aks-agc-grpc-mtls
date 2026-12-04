@@ -6,7 +6,7 @@ metadata:
   annotations:
     alb.networking.azure.io/alb-id: __AGC_RESOURCE_ID__
 spec:
-  gatewayClassName: azure-alb-external
+  gatewayClassName: azure-alb-internal
   listeners:
     - name: grpc-mtls
       port: 443

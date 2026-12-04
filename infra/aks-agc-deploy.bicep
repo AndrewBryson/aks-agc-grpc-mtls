@@ -6,6 +6,8 @@ param resourceGroupName string = 'rg-grpcdt-aks'
 param nodeResourceGroupName string = 'rg-grpcdt-aks-nodes'
 param nodeVmSize string = 'Standard_D2ds_v5'
 param deployerObjectId string
+param testVmSshPublicKey string
+param testVmSize string = 'Standard_B2s'
 
 resource deploymentResourceGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: resourceGroupName
@@ -26,6 +28,8 @@ module infrastructure './aks-agc.bicep' = {
     nodeResourceGroupName: nodeResourceGroupName
     nodeVmSize: nodeVmSize
     deployerObjectId: deployerObjectId
+    testVmSshPublicKey: testVmSshPublicKey
+    testVmSize: testVmSize
   }
 }
 
@@ -48,3 +52,7 @@ output applicationGatewayForContainersName string = infrastructure.outputs.appli
 output applicationGatewayForContainersId string = infrastructure.outputs.applicationGatewayForContainersId
 output frontendName string = infrastructure.outputs.frontendName
 output frontendFqdn string = infrastructure.outputs.frontendFqdn
+output privateEndpointName string = infrastructure.outputs.privateEndpointName
+output virtualNetworkId string = infrastructure.outputs.virtualNetworkId
+output testVmName string = infrastructure.outputs.testVmName
+output testVmPrivateIp string = infrastructure.outputs.testVmPrivateIp
